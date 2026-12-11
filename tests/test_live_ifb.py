@@ -1,5 +1,7 @@
 import pytest
 
+from ifb_mcp import http
+
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
 TB = 37012  # اخزا301, a treasury bill that trades most days
@@ -71,7 +73,11 @@ async def test_live_announcements(client):
 
 async def test_live_market_summary_and_curves(client):
     s = (await client.call_tool("ifb_market_summary", {"top": 2})).structured_content
-    assert s["index"]["value"] > 10000 and s["today"]["market_cap"] > 10**15 and s["markets"] and s["bond_indices"]
+    assert s["markets"] and s["bond_indices"]
+    if s["index"] is None and await http.call("NowIsHoliday") is True:
+        assert s["today"]["market_cap"] >= 0
+    else:
+        assert s["index"]["value"] > 10000 and s["today"]["market_cap"] > 10**15
     c = (await client.call_tool("ifb_yield_curve", {})).structured_content
     assert c["government"]["days"][0] == 30 and len(c["treasury_bills"]["now"]) >= 10
 
@@ -84,6 +90,8 @@ async def test_live_sukuk_flows(client):
 
 
 async def test_live_market_watch(client):
+    if await http.call("NowIsHoliday") is True:
+        pytest.skip("IFB reports a market holiday. Verify the watch during a trading session.")
     r = (
         await client.call_tool("ifb_market_watch", {"board": "second", "sort_by": "value", "limit": 5})
     ).structured_content
@@ -104,6 +112,8 @@ async def test_live_corporate_actions_and_halts(client):
         r = (await client.call_tool("ifb_corporate_actions", {"kind": kind})).structured_content
         assert r["items"] and r["items"][0]["symbol"], kind
     h = (await client.call_tool("ifb_halted", {})).structured_content
-    assert h["items"] and h["items"][0]["halted_on"]
+    assert h["count"] == len(h["items"])
+    assert all(item["halted_on"] for item in h["items"])
+    assert h["items"] or not h["has_more"]
     s = (await client.call_tool("ifb_halted", {"kind": "issuer_status"})).structured_content
     assert s["items"] and s["items"][0]["status"]
